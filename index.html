@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Полина Достоевская — Ночная библиотека</title>
+<style>
+* { box-sizing:border-box; }
+body {
+  margin:0;
+  overflow:hidden;
+  background:#080909;
+  color:#eee;
+  font-family:Georgia,serif;
+  touch-action:none;
+}
+canvas {
+  display:block;
+  width:100vw;
+  height:100vh;
+}
+#hud {
+  position:fixed;
+  top:15px;
+  left:15px;
+  z-index:2;
+  padding:13px 18px;
+  background:#101313e8;
+  border:1px solid #806c48;
+  border-radius:8px;
+  line-height:1.8;
+  pointer-events:none;
+}
+#hud strong {color:#e5c68b}
+#hud small {color:#aaa}
+#joystick {
+  position:fixed;
+  left:25px;
+  bottom:25px;
+  width:125px;
+  height:125px;
+  border-radius:50%;
+  background:#ffffff20;
+  border:2px solid #ffffff55;
+  z-index:3;
+  touch-action:none;
+}
+#stick {
+  position:absolute;
+  left:34px;
+  top:34px;
+  width:53px;
+  height:53px;
+  border-radius:50%;
+  background:#c9b17cbb;
+  border:2px solid #e6d3a3;
+}
+#message {
+  display:none;
+  position:fixed;
+  inset:0;
+  z-index:5;
+  background:#000e;
+  align-items:center;
+  justify-content:center;
+  text-align:center;
+}
+.panel {
+  background:#171817;
+  border:2px solid #a48b56;
+  padding:30px;
+  width:min(420px,90%);
+  border-radius:10px;
+}
+button {
+  background:#78613a;
+  color:white;
+  border:0;
+  padding:13px 28px;
+  font-size:17px;
+  cursor:pointer;
+  border-radius:5px;
+  font-family:Georgia,serif;
+}
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <strong>ПОЛИНА ДОСТОЕВСКАЯ</strong><br>
+  📚 Книги: <span id="books">0</span> / 8<br>
+  ⏳ Время: <span id="time">120</span> сек.<br>
+  <small>Не дай монстрам тебя поймать...</small>
+</div>
+
+<canvas id="game"></canvas>
+
+<div id="joystick">
+  <div id="stick"></div>
+</div>
+
+<div id="message">
+  <div class="panel">
+    <h1 id="result">Игра окончена</h1>
+    <p id="description"></p>
+    <button onclick="restart()">Играть снова</button>
+  </div>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+function resize(){
+  canvas.width=innerWidth;
+  canvas.height=innerHeight;
+}
+window.addEventListener("resize",resize);
+resize();
+
+// ФОТОГРАФИЯ ПОЛИНЫ
+const polinaPhoto=new Image();
+polinaPhoto.src="polina.webp";
+
+let photoLoaded=false;
+polinaPhoto.onload=()=>photoLoaded=true;
+
+const WORLD={w:1800,h:1400};
+
+let player,books,monsters,walls;
+let collected=0;
+let time=120;
+let running=true;
+let last=performance.now();
+let timerAccumulator=0;
+let camera={x:0,y:0};
+let keys={};
+let joystick={x:0,y:0};
+
+function makeWorld(){
+  walls=[];
+
+  // Книжные шкафы
+  for(let y=130;y<1250;y+=240){
+    for(let x=200;x<1650;x+=360){
+      walls.push({x,y,w:230,h:65});
+      walls.push({x,y:y+100,w:65,h:100});
+    }
+  }
+
+  // Границы библиотеки
+  walls.push({x:0,y:0,w:WORLD.w,h:35});
+  walls.push({x:0,y:0,w:35,h:WORLD.h});
+  walls.push({x:0,y:WORLD.h-35,w:WORLD.w,h:35});
+  walls.push({x:WORLD.w-35,y:0,w:35,h:WORLD.h});
+}
+
+function restart(){
+  collected=0;
+  time=120;
+  running=true;
+  timerAccumulator=0;
+
+  player={x:100,y:100,r:20,speed:210};
+
+  books=[
+    {x:450,y:100},
+    {x:800,y:200},
+    {x:1300,y:120},
+    {x:1650,y:400},
+    {x:300,y:700},
+    {x:900,y:850},
+    {x:1400,y:1100},
+    {x:650,y:1250}
+  ];
+
+  monsters=[
+    {x:650,y:500,speed:85,phase:0},
+    {x:1450,y:700,speed:95,phase:1},
+    {x:900,y:1150,speed:75,phase:2}
+  ];
+
+  makeWorld();
+  document.getElementById("message").style.display="none";
+  updateHUD();
+}
+
+function updateHUD(){
+  document.getElementById("books").textContent=collected;
+  document.getElementById("time").textContent=Math.ceil(time);
+}
+
+function hit(a,b,r){
+  return Math.hypot(a.x-b.x,a.y-b.y)<r;
+}
+
+function blocked(x,y,r){
+  return walls.some(w=>
+    x+r>w.x && x-r<w.x+w.w &&
+    y+r>w.y && y-r<w.y+w.h
+  );
+}
+
+function move(obj,dx,dy){
+  if(!blocked(obj.x+dx,obj.y,obj.r))obj.x+=dx;
+  if(!blocked(obj.x,obj.y+dy,obj.r))obj.y+=dy;
+}
+
+function endGame(win){
+  if(!running)return;
+  running=false;
+
+  document.getElementById("result").textContent=
+    win?"📚 ПОЛИНА ПОБЕДИЛА!":"💀 ПОЛИНУ ПОЙМАЛИ!";
+
+  document.getElementById("description").textContent=
+    win
+    ?"Все восемь книг собраны. Полина выбралась из библиотеки!"
+    :"Монстр настиг Полину. Попробуй ещё раз!";
+
+  document.getElementById("message").style.display="flex";
+}
+
+function update(dt){
+  if(!running)return;
+
+  timerAccumulator+=dt;
+  if(timerAccumulator>=1){
+    time--;
+    timerAccumulator-=1;
+    updateHUD();
+    if(time<=0){
+      endGame(false);
+      return;
+    }
+  }
+
+  let dx=0,dy=0;
+
+  if(keys["w"]||keys["ArrowUp"])dy--;
+  if(keys["s"]||keys["ArrowDown"])dy++;
+  if(keys["a"]||keys["ArrowLeft"])dx--;
+  if(keys["d"]||keys["ArrowRight"])dx++;
+
+  dx+=joystick.x;
+  dy+=joystick.y;
+
+  const len=Math.hypot(dx,dy);
+  if(len>1){dx/=len;dy/=len;}
+
+  move(player,dx*player.speed*dt,dy*player.speed*dt);
+
+  books=books.filter(book=>{
+    if(hit(player,book,30)){
+      collected++;
+      updateHUD();
+      if(collected===8)endGame(true);
+      return false;
+    }
+    return true;
+  });
+
+  monsters.forEach(monster=>{
+    const distance=Math.hypot(
+      player.x-monster.x,
+      player.y-monster.y
+    );
+
+    if(distance<350 && distance>0){
+      const vx=(player.x-monster.x)/distance;
+      const vy=(player.y-monster.y)/distance;
+      move(monster,
+        vx*monster.speed*dt,
+        vy*monster.speed*dt
+      );
+    }else{
+      monster.phase+=dt;
+      move(monster,
+        Math.cos(monster.phase)*monster.speed*.45*dt,
+        Math.sin(monster.phase*.7)*monster.speed*.45*dt
+      );
+    }
+
+    if(hit(player,monster,29))endGame(false);
+  });
+
+  camera.x=player.x-canvas.width/2;
+  camera.y=player.y-canvas.height/2;
+
+  camera.x=Math.max(0,Math.min(
+    WORLD.w-canvas.width,camera.x
+  ));
+  camera.y=Math.max(0,Math.min(
+    WORLD.h-canvas.height,camera.y
+  ));
+}
+
+// РИСУЕМ ПОЛИНУ ПО ФОТОГРАФИИ
+function drawPolina(){
+  const x=player.x;
+  const y=player.y;
+
+  ctx.save();
+  ctx.translate(x,y);
+
+  // Тень под персонажем
+  ctx.fillStyle="#0009";
+  ctx.beginPath();
+  ctx.ellipse(0,22,25,12,0,0,Math.PI*2);
+  ctx.fill();
+
+  if(photoLoaded){
+    // Рамка вокруг фотографии
+    ctx.shadowColor="#d6b77c";
+    ctx.shadowBlur=15;
+    ctx.fillStyle="#d6b77c";
+    ctx.beginPath();
+    ctx.roundRect(-26,-38,52,70,10);
+    ctx.fill();
+
+    ctx.shadowBlur=0;
+
+    // Круглая обрезка фотографии.
+    // Берём область с Полиной из правой части снимка.
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(-23,-35,46,64,7);
+    ctx.clip();
+
+    ctx.drawImage(
+      polinaPhoto,
+      520,570,540,540,
+      -23,-35,46,64
+    );
+
+    ctx.restore();
+
+    // Контур персонажа
+    ctx.strokeStyle="#d6b77c";
+    ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.roundRect(-23,-35,46,64,7);
+    ctx.stroke();
+
+  }else{
+    // Заглушка, пока фото загружается
+    ctx.fillStyle="#573321";
+    ctx.beginPath();
+    ctx.arc(0,-12,14,0,Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle="#151515";
+    ctx.fillRect(-15,0,30,30);
+  }
+
+  ctx.restore();
+}
+
+function draw(){
+  ctx.fillStyle="#101413";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  ctx.save();
+  ctx.translate(-camera.x,-camera.y);
+
+  // Пол
+  ctx.fillStyle="#252a25";
+  ctx.fillRect(0,0,WORLD.w,WORLD.h);
+
+  // Доски пола
+  ctx.strokeStyle="#30352e";
+  for(let y=0;y<WORLD.h;y+=45){
+    ctx.beginPath();
+    ctx.moveTo(0,y);
+    ctx.lineTo(WORLD.w,y);
+    ctx.stroke();
+  }
+
+  // Шкафы
+  walls.forEach(w=>{
+    ctx.fillStyle="#080b0a";
+    ctx.fillRect(w.x+5,w.y+8,w.w,w.h);
+
+    ctx.fillStyle="#493522";
+    ctx.fillRect(w.x,w.y,w.w,w.h);
+
+    ctx.fillStyle="#795638";
+    ctx.fillRect(w.x+5,w.y+5,w.w-10,8);
+
+    for(let i=12;i<w.w-10;i+=19){
+      ctx.fillStyle=[
+        "#702e2e","#b18b48","#34534b","#493f65"
+      ][Math.floor(i/19)%4];
+      ctx.fillRect(w.x+i,w.y+18,12,w.h-27);
+    }
+  });
+
+  // Книги
+  books.forEach(book=>{
+    ctx.save();
+    ctx.translate(book.x,book.y);
+    ctx.shadowColor="#f4d28a";
+    ctx.shadowBlur=22;
+    ctx.fillStyle="#d6b66e";
+    ctx.fillRect(-10,-13,20,26);
+    ctx.fillStyle="#633e27";
+    ctx.fillRect(-7,-10,14,20);
+    ctx.restore();
+  });
+
+  // Монстры
+  monsters.forEach(m=>{
+    ctx.save();
+    ctx.shadowColor="#b00000";
+    ctx.shadowBlur=20;
+    ctx.fillStyle="#020303";
+    ctx.beginPath();
+    ctx.arc(m.x,m.y,21,0,Math.PI*2);
+    ctx.fill();
+
+    ctx.shadowBlur=0;
+    ctx.fillStyle="#ff2020";
+    ctx.fillRect(m.x-9,m.y-5,5,4);
+    ctx.fillRect(m.x+5,m.y-5,5,4);
+    ctx.restore();
+  });
+
+  // Главная героиня
+  drawPolina();
+
+  ctx.restore();
+
+  // Затемнение всей библиотеки
+  ctx.fillStyle="rgba(0,0,0,.91)";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  const px=player.x-camera.x;
+  const py=player.y-camera.y;
+
+  // Свет фонарика вокруг Полины
+  const light=ctx.createRadialGradient(
+    px,py,15,px,py,220
+  );
+
+  light.addColorStop(0,"rgba(0,0,0,0)");
+  light.addColorStop(.4,"rgba(0,0,0,.15)");
+  light.addColorStop(.75,"rgba(0,0,0,.65)");
+  light.addColorStop(1,"rgba(0,0,0,1)");
+
+  ctx.globalCompositeOperation="destination-out";
+  ctx.fillStyle=light;
+  ctx.beginPath();
+  ctx.arc(px,py,220,0,Math.PI*2);
+  ctx.fill();
+  ctx.globalCompositeOperation="source-over";
+
+  // Мягкая виньетка
+  const vignette=ctx.createRadialGradient(
+    px,py,120,px,py,Math.max(canvas.width,canvas.height)*.8
+  );
+  vignette.addColorStop(0,"transparent");
+  vignette.addColorStop(1,"rgba(0,0,0,.5)");
+
+  ctx.fillStyle=vignette;
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+}
+
+function loop(now){
+  const dt=Math.min((now-last)/1000,.05);
+  last=now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// Клавиатура
+window.addEventListener("keydown",e=>{
+  keys[e.key.toLowerCase()]=true;
+});
+window.addEventListener("keyup",e=>{
+  keys[e.key.toLowerCase()]=false;
+});
+
+// Джойстик
+const joystickEl=document.getElementById("joystick");
+const stick=document.getElementById("stick");
+let active=false;
+
+function joystickMove(e){
+  const rect=joystickEl.getBoundingClientRect();
+  const cx=rect.left+rect.width/2;
+  const cy=rect.top+rect.height/2;
+
+  let x=e.clientX-cx;
+  let y=e.clientY-cy;
+  const max=43;
+  const dist=Math.hypot(x,y);
+
+  if(dist>max){
+    x=x/dist*max;
+    y=y/dist*max;
+  }
+
+  stick.style.left=(34+x)+"px";
+  stick.style.top=(34+y)+"px";
+  joystick.x=x/max;
+  joystick.y=y/max;
+}
+
+joystickEl.addEventListener("pointerdown",e=>{
+  active=true;
+  joystickEl.setPointerCapture(e.pointerId);
+  joystickMove(e);
+});
+
+joystickEl.addEventListener("pointermove",e=>{
+  if(active)joystickMove(e);
+});
+
+function stopJoystick(){
+  active=false;
+  joystick.x=0;
+  joystick.y=0;
+  stick.style.left="34px";
+  stick.style.top="34px";
+}
+
+joystickEl.addEventListener("pointerup",stopJoystick);
+joystickEl.addEventListener("pointercancel",stopJoystick);
+
+restart();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
